@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { liftType, carrierGeometries, loopPoint, LIFT_TYPES } from './lifts.js';
 
 /** How much faster than real life things move on the map (toy scale). */
-export const MOTION = 2.5;
+export const MOTION = 3;
+export const LIFT_MOTION = 6;
 
 const frameMat = new THREE.MeshLambertMaterial({ color: '#3a4250', flatShading: true });
 
@@ -75,7 +76,7 @@ export class Game {
     for (const L of this.lifts.values()) {
       const len = L.layout.loop.len;
       const prev = L.offset;
-      const step = L.type.speed * MOTION * dt * this.timeScale;
+      const step = L.type.speed * LIFT_MOTION * dt * this.timeScale;
       L.offset = (L.offset + step) % len;
       for (const c of L.carriers) {
         const s0 = (prev + c.i * L.gap) % len;

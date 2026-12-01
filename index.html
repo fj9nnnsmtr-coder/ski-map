@@ -60,7 +60,24 @@
         </button>
       </nav>
 
-      <main id="viewport"><div id="drawChip" class="draw-chip" hidden></div></main>
+      <main id="viewport">
+        <div id="drawChip" class="draw-chip" hidden></div>
+        <div class="hud">
+          <div class="hud-clock"><span id="hudDay">Day 1</span><b id="hudTime">08:30</b></div>
+          <div class="hud-speed" id="hudSpeed" role="group" aria-label="Game speed">
+            <button data-speed="0" title="Pause (Space)" aria-label="Pause"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+            <button data-speed="1" title="Normal speed">1×</button>
+            <button data-speed="2" title="Fast">2×</button>
+            <button data-speed="4" title="Very fast">4×</button>
+          </div>
+          <div class="hud-stat"><b id="hudSkiers">0</b><span>on the slopes</span></div>
+          <div class="hud-stat"><b id="hudQueue">0</b><span>in queues</span></div>
+          <div class="hud-stat"><b id="hudSat">–</b><span>happiness</span></div>
+          <div class="hud-stat"><b id="hudToday">0</b><span>visitors today</span></div>
+        </div>
+        <div id="alerts" class="alerts"></div>
+        <div id="toast" class="toast" hidden></div>
+      </main>
       <aside id="panel" class="panel"></aside>
 
       <footer class="status">

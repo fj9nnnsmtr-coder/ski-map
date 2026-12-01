@@ -49,7 +49,7 @@ void main() {
 
   vec3 snow = vec3(0.975, 0.985, 1.0);
   vec3 forestG = mix(vec3(0.86, 0.92, 0.90), vec3(0.56, 0.74, 0.60), uForestTint);
-  vec3 rockC = mix(vec3(0.58, 0.54, 0.62), vec3(0.47, 0.44, 0.53), r);
+  vec3 rockC = mix(vec3(0.66, 0.63, 0.66), vec3(0.55, 0.52, 0.57), r);
   vec3 base = mix(snow, forestG, smoothstep(0.35, 0.6, vForest));
   base = mix(base, rockC, step(37.0 + (r - 0.5) * 8.0, slope));
 

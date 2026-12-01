@@ -10,6 +10,7 @@ import { Viewport } from './viewport.js';
 import { Store, newId } from './store.js';
 import { Panel, breakdownHTML } from './panel.js';
 import { Game } from './game.js';
+import { Sim } from './sim.js';
 import { LIFT_TYPES } from './lifts.js';
 import { BUILDINGS } from './buildings.js';
 
@@ -59,6 +60,7 @@ async function main() {
   const store = new Store(`ski-map:${resort.id}`);
   const layer = new FeatureLayer(world, hf, proj, base);
   const game = new Game(world, layer);
+  const sim = new Sim(game, layer, hf, base, world);
   const panel = new Panel($('#panel'), store, { layer, hf, game });
 
   const ui = { kind: null, rot: 0, tool: 'select', labels: true, contours: false, draft: [], cursor: null, drag: null, mouse: { x: 0, y: 0 } };
@@ -330,6 +332,7 @@ async function main() {
   function refresh() {
     layer.sync(store.features, store.selected, ui.labels);
     game.sync(store.features);
+    sim.sync(store.features);
     panel.render();
     if (!ui.drag) refreshTrees();
     $('#undo').disabled = !store.past.length;
@@ -347,13 +350,54 @@ async function main() {
     last = now;
     layer.time.value = now / 1000;
     game.update(dt);
+    sim.update(dt);
     vp.render();
     requestAnimationFrame(loop);
   };
   loop();
 
   // Handy for debugging from the console.
-  window.skiMap = { store, vp, hf, layer, game, setMode, setTool, terrain, world };
+  window.skiMap = { store, vp, hf, layer, game, sim, setMode, setTool, terrain, world };
+
+  // ---- game HUD ----
+  const setSpeed = (v) => {
+    sim.setSpeed(v);
+    document.querySelectorAll('#hudSpeed button').forEach((b) => b.classList.toggle('on', Number(b.dataset.speed) === v));
+  };
+  document.querySelectorAll('#hudSpeed button').forEach((b) => b.addEventListener('click', () => setSpeed(Number(b.dataset.speed))));
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || e.target.closest('input, select, textarea, button')) return;
+    e.preventDefault();
+    setSpeed(sim.speed ? 0 : 1);
+  });
+  setSpeed(1);
+  sim.onDayEnd = (d) => {
+    const t = $('#toast');
+    t.innerHTML = `<b>Day ${d.day} is over</b><span>${d.visitors} skiers · ${d.sat}% happy · ${d.rides.toLocaleString('en-GB')} lift rides · ${d.runs.toLocaleString('en-GB')} runs</span>`;
+    t.hidden = false;
+    clearTimeout(t._timer);
+    t._timer = setTimeout(() => (t.hidden = true), 7000);
+  };
+  const satColor = (v) => (v >= 70 ? '#2b8a3e' : v >= 45 ? '#e67700' : '#c92a2a');
+  setInterval(() => {
+    const st = sim.stats();
+    $('#hudDay').textContent = `Day ${sim.day}`;
+    $('#hudTime').textContent = sim.clock();
+    $('#hudSkiers').textContent = st.on;
+    $('#hudQueue').textContent = st.queued;
+    $('#hudToday').textContent = `${st.today}${st.target ? ' / ' + st.target : ''}`;
+    const sat = $('#hudSat');
+    sat.textContent = st.sat == null ? '–' : `${Math.round(st.sat)}%`;
+    sat.style.color = st.sat == null ? '' : satColor(st.sat);
+    $('#alerts').innerHTML = sim.alerts().map((a) => `<div>${a.replace(/</g, '&lt;')}</div>`).join('');
+    if (store.selected) {
+      const live = sim.live(store.selected);
+      document.querySelectorAll('#panel [data-live]').forEach((el) => {
+        const v = live[el.dataset.live];
+        el.textContent = v == null ? '–' : el.dataset.live === 'queue' ? `${v} skiers` : `${v}`;
+      });
+    }
+  }, 250);
 }
 
 main().catch((err) => {
