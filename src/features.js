@@ -3,61 +3,14 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-import { densify } from './geo.js';
-
-export const DIFFICULTY = {
-  green: { label: 'Green', color: '#2f9e44' },
-  blue: { label: 'Blue', color: '#1c7ed6' },
-  red: { label: 'Red', color: '#e03131' },
-  black: { label: 'Black', color: '#1f2328' },
-};
+import { DIFFICULTY, smoothPath, profile, pisteMesh } from './pistes.js';
+export { DIFFICULTY } from './pistes.js';
 
 export const LIFT_TYPES = {
   chair: { label: 'Chairlift', color: '#f59f00', spacing: 170, speed: 5, cable: 12 },
   gondola: { label: 'Gondola', color: '#e8590c', spacing: 280, speed: 6, cable: 16 },
   drag: { label: 'Drag lift', color: '#748089', spacing: 75, speed: 3, cable: 6 },
 };
-
-/** Suggested difficulty from the steepest sustained gradient (%), roughly following European practice. */
-export function suggestDifficulty(maxGradient) {
-  if (maxGradient <= 20) return 'green';
-  if (maxGradient <= 30) return 'blue';
-  if (maxGradient <= 45) return 'red';
-  return 'black';
-}
-
-export function pisteStats(xz, hf) {
-  if (xz.length < 2) return null;
-  const P = densify(xz, 5);
-  const d = [0], h = [hf.heightAt(P[0][0], P[0][1])];
-  let len3 = 0;
-  for (let k = 1; k < P.length; k++) {
-    const dh = Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]);
-    const hk = hf.heightAt(P[k][0], P[k][1]);
-    d.push(d[k - 1] + dh);
-    len3 += Math.hypot(dh, hk - h[k - 1]);
-    h.push(hk);
-  }
-  const horiz = d[d.length - 1];
-  const drop = h[0] - h[h.length - 1];
-  let maxG = 0;
-  const win = Math.min(50, horiz);
-  for (let i = 0, j = 0; i < P.length; i++) {
-    while (j < P.length - 1 && d[j] - d[i] < win) j++;
-    if (d[j] - d[i] >= win * 0.99 && win > 0) maxG = Math.max(maxG, ((h[i] - h[j]) / (d[j] - d[i])) * 100);
-  }
-  return {
-    length: len3,
-    horizontal: horiz,
-    top: Math.max(...h),
-    bottom: Math.min(...h),
-    drop,
-    avg: horiz ? (drop / horiz) * 100 : 0,
-    max: maxG,
-    uphill: drop < 0,
-    suggested: suggestDifficulty(maxG),
-  };
-}
 
 export function liftStats(xz, hf, type) {
   if (xz.length < 2) return null;
@@ -75,65 +28,6 @@ export function liftStats(xz, hf, type) {
     gradient: horiz ? (rise / horiz) * 100 : 0,
     ride: slopeLen / (LIFT_TYPES[type]?.speed || 5),
   };
-}
-
-const PISTE_VERT = /* glsl */ `
-varying vec2 vUv;
-void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-const PISTE_FRAG = /* glsl */ `
-uniform vec3 uColor;
-uniform float uWidth;
-uniform float uSel;
-uniform float uTime;
-uniform float uOpacity;
-varying vec2 vUv;
-void main() {
-  float e = abs(vUv.x - 0.5) * 2.0;
-  vec3 c = uColor;
-  // groomed corduroy
-  c *= 0.95 + 0.05 * sin(vUv.x * uWidth * 1.6);
-  // direction chevrons every 70 m
-  float chev = fract((vUv.y - e * uWidth * 0.35) / 70.0);
-  c = mix(c, mix(c, vec3(1.0), 0.35), smoothstep(0.0, 0.02, chev) * (1.0 - smoothstep(0.08, 0.1, chev)) * step(e, 0.7));
-  // darker border
-  c = mix(c, c * 0.55, smoothstep(0.80, 0.92, e));
-  float pulse = uSel * (0.5 + 0.5 * sin(uTime * 5.0));
-  c = mix(c, vec3(1.0), pulse * 0.3);
-  float a = (1.0 - smoothstep(0.94, 1.0, e)) * uOpacity;
-  gl_FragColor = vec4(c, a);
-}`;
-
-const rawColor = (hex) => new THREE.Color().setStyle(hex, THREE.LinearSRGBColorSpace);
-
-/** Draped ribbon along a polyline, sampling terrain heights. */
-function pisteGeometry(xz, width, hf, base) {
-  const P = densify(xz, 6);
-  const positions = [], uvs = [], index = [];
-  let dist = 0;
-  const across = [0, 0.25, 0.5, 0.75, 1];
-  for (let k = 0; k < P.length; k++) {
-    const prev = P[Math.max(0, k - 1)], next = P[Math.min(P.length - 1, k + 1)];
-    let tx = next[0] - prev[0], tz = next[1] - prev[1];
-    const tl = Math.hypot(tx, tz) || 1;
-    tx /= tl; tz /= tl;
-    if (k > 0) dist += Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]);
-    for (const u of across) {
-      const off = (u - 0.5) * width;
-      const x = P[k][0] - tz * off, z = P[k][1] + tx * off;
-      positions.push(x, hf.heightAt(x, z) - base + 2.0, z);
-      uvs.push(u, dist);
-    }
-    if (k > 0) {
-      const r0 = (k - 1) * across.length, r1 = k * across.length;
-      for (let a = 0; a < across.length - 1; a++) index.push(r0 + a, r1 + a, r0 + a + 1, r0 + a + 1, r1 + a, r1 + a + 1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(index);
-  g.computeBoundingSphere();
-  return g;
 }
 
 function makeLabel(text, color, cls = '') {
@@ -163,6 +57,19 @@ export class FeatureLayer {
 
   xz(f) {
     return f.points.map(([lon, lat]) => this.proj.toXZ(lon, lat));
+  }
+
+  /** Smoothed centre line of a piste (cached). */
+  path(f) {
+    const key = JSON.stringify(f.points);
+    if (!this.paths) this.paths = new Map();
+    let e = this.paths.get(f.id);
+    if (!e || e.key !== key) {
+      const path = smoothPath(this.xz(f));
+      e = { key, path, prof: path.length > 1 ? profile(path, this.hf) : null };
+      if (f.id !== 'draft') this.paths.set(f.id, e);
+    }
+    return e;
   }
 
   sync(features, selectedId, showLabels) {
@@ -204,29 +111,17 @@ export class FeatureLayer {
 
   buildPiste(g, f, xz, selected, opacity) {
     if (xz.length < 2) return;
+    const { path, prof } = this.path(f);
     const width = f.width || 40;
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: PISTE_VERT,
-      fragmentShader: PISTE_FRAG,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-      uniforms: {
-        uColor: { value: rawColor(DIFFICULTY[f.difficulty]?.color || '#1c7ed6') },
-        uWidth: { value: width },
-        uSel: { value: selected ? 1 : 0 },
-        uTime: this.time,
-        uOpacity: { value: opacity },
-      },
-    });
-    const mesh = new THREE.Mesh(pisteGeometry(xz, width, this.hf, this.base), mat);
-    mesh.renderOrder = 2;
-    g.add(mesh);
+    g.add(pisteMesh(path, prof, width, this.hf, this.base, {
+      color: DIFFICULTY[f.difficulty]?.color,
+      colorByGrade: !!f.colorByGrade,
+      selected,
+      opacity,
+      time: this.time,
+    }));
     if (f.name) {
-      const [x, z] = xz[0];
+      const [x, z] = path[0];
       const label = makeLabel(f.name, DIFFICULTY[f.difficulty]?.color || '#1c7ed6');
       label.position.set(x, this.hf.heightAt(x, z) - this.base + 25, z);
       g.add(label);
@@ -363,7 +258,7 @@ export class FeatureLayer {
   setDraft(f) {
     if (this.draft) { this.dispose({ obj: this.draft }); this.draft = null; }
     if (!f) return;
-    this.draft = this.build(f, false, 0.6);
+    this.draft = this.build(f, false, 0.75);
     this.draft.userData.fid = null;
     this.group.add(this.draft);
   }
@@ -374,7 +269,7 @@ export class FeatureLayer {
     for (const f of features) {
       const xz = this.xz(f);
       if (xz.length < 2) continue;
-      if (f.type === 'piste') out.push({ pts: xz, half: (f.width || 40) / 2 + 6 });
+      if (f.type === 'piste') out.push({ pts: this.path(f).path, half: (f.width || 40) / 2 + 8 });
       if (f.type === 'lift') {
         out.push({ pts: xz, half: 12 });
         out.push({ pts: [xz[0], xz[0]], half: 22 }, { pts: [xz[1], xz[1]], half: 22 });

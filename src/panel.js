@@ -1,9 +1,21 @@
-import { DIFFICULTY, LIFT_TYPES, pisteStats, liftStats } from './features.js';
+import { LIFT_TYPES, liftStats } from './features.js';
+import { DIFFICULTY, DIFF_ORDER } from './pistes.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const m = (v) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(2)} km` : `${Math.round(v)} m`);
 const alt = (v) => `${Math.round(v).toLocaleString('en-GB')} m`;
 const pct = (v) => `${Math.round(v)}%`;
+/** Bar showing how much of a run falls in each difficulty band. */
+export function breakdownHTML(prof, compact = false) {
+  const parts = DIFF_ORDER.filter((k) => prof.share[k] > 0.005);
+  const bar = parts.map((k) => `<i style="width:${(prof.share[k] * 100).toFixed(1)}%;background:${DIFFICULTY[k].color}"></i>`).join('');
+  const legend = parts.map((k) => `<span><b style="background:${DIFFICULTY[k].color}"></b>${Math.round(prof.share[k] * 100)}% ${DIFFICULTY[k].label.toLowerCase()}</span>`).join('');
+  const head = compact
+    ? `<div class="bd-head"><strong>${m(prof.length)}</strong> · ${m(Math.abs(prof.drop))} ${prof.drop >= 0 ? 'down' : 'up'} · grade <strong style="color:${DIFFICULTY[prof.suggested].color === '#1f2328' ? '#1f2328' : DIFFICULTY[prof.suggested].color}">${DIFFICULTY[prof.suggested].label}</strong></div>`
+    : '<div class="bd-title">Steepness along the run</div>';
+  return `<div class="breakdown">${head}<div class="bd-bar">${bar}</div><div class="bd-legend">${legend}</div></div>`;
+}
+
 const mins = (s) => `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s`;
 
 /** Right-hand panel: feature list, or properties of the selected feature. */
@@ -26,7 +38,7 @@ export class Panel {
     const fs = this.store.features;
     const pistes = fs.filter((f) => f.type === 'piste');
     const lifts = fs.filter((f) => f.type === 'lift');
-    const total = pistes.reduce((s, f) => s + (pisteStats(this.ctx.layer.xz(f), this.ctx.hf)?.length || 0), 0);
+    const total = pistes.reduce((s, f) => s + (this.ctx.layer.path(f).prof?.length || 0), 0);
     const row = (f) => {
       const color = f.type === 'piste' ? DIFFICULTY[f.difficulty]?.color : LIFT_TYPES[f.liftType]?.color;
       const sub = f.type === 'piste' ? DIFFICULTY[f.difficulty]?.label : LIFT_TYPES[f.liftType]?.label;
@@ -51,19 +63,19 @@ export class Panel {
     const xz = this.ctx.layer.xz(f);
     let body = '';
     if (f.type === 'piste') {
-      const s = pisteStats(xz, this.ctx.hf);
+      const s = this.ctx.layer.path(f).prof;
       body = `
         <label class="field"><span>Difficulty</span>
           <div class="diff">${Object.entries(DIFFICULTY).map(([k, d]) => `<button data-diff="${k}" class="${f.difficulty === k ? 'on' : ''}" style="--c:${d.color}" title="${d.label}">${d.label}</button>`).join('')}</div></label>
         <label class="field"><span>Width <em>${f.width || 40} m</em></span><input type="range" min="15" max="90" step="5" value="${f.width || 40}" data-prop="width"></label>
-        ${s ? `<table class="stats">
+        ${s ? `${breakdownHTML(s)}<table class="stats">
           <tr><td>Length</td><td>${m(s.length)}</td></tr>
           <tr><td>Top / bottom</td><td>${alt(s.top)} / ${alt(s.bottom)}</td></tr>
           <tr><td>Vertical drop</td><td>${m(s.drop)}</td></tr>
           <tr><td>Average gradient</td><td>${pct(s.avg)}</td></tr>
           <tr><td>Steepest 50 m</td><td>${pct(s.max)}</td></tr>
         </table>
-        <p class="hint ${s.suggested !== f.difficulty ? 'warn' : ''}">From its steepest section, this run would usually be graded <b>${DIFFICULTY[s.suggested].label.toLowerCase()}</b>.${s.suggested !== f.difficulty ? ` <button class="link" data-diff="${s.suggested}">Use ${DIFFICULTY[s.suggested].label.toLowerCase()}</button>` : ''}</p>
+        <p class="hint ${s.suggested !== f.difficulty ? 'warn' : ''}">From its steepness, this run would usually be graded <b>${DIFFICULTY[s.suggested].label.toLowerCase()}</b>.${s.suggested !== f.difficulty ? ` <button class="link" data-diff="${s.suggested}">Use ${DIFFICULTY[s.suggested].label.toLowerCase()}</button>` : ''}</p>
         ${s.uphill ? `<p class="hint warn">This piste goes uphill overall. <button class="link" data-act="reverse">Reverse direction</button></p>` : ''}` : '<p class="hint">Add at least two points.</p>'}`;
     } else {
       const s = liftStats(xz, this.ctx.hf, f.liftType);

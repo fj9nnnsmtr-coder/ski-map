@@ -103,13 +103,14 @@ export class HeightField {
     const N = this.N;
     return this.h[Math.min(N - 1, Math.max(0, i)) * N + Math.min(N - 1, Math.max(0, j))];
   }
+  /** Height matching the rendered mesh exactly (same triangle split as THREE.PlaneGeometry). */
   heightAt(x, z) {
     const gx = (x + this.width / 2) / this.dx, gz = (z + this.depth / 2) / this.dz;
-    const j = Math.floor(gx), i = Math.floor(gz), fx = gx - j, fz = gz - i;
-    return (
-      this.at(i, j) * (1 - fx) * (1 - fz) + this.at(i, j + 1) * fx * (1 - fz) +
-      this.at(i + 1, j) * (1 - fx) * fz + this.at(i + 1, j + 1) * fx * fz
-    );
+    const j = Math.min(this.N - 2, Math.max(0, Math.floor(gx))), i = Math.min(this.N - 2, Math.max(0, Math.floor(gz)));
+    const fx = Math.min(1, Math.max(0, gx - j)), fz = Math.min(1, Math.max(0, gz - i));
+    const tl = this.at(i, j), tr = this.at(i, j + 1), bl = this.at(i + 1, j), br = this.at(i + 1, j + 1);
+    if (fx + fz <= 1) return tl + (tr - tl) * fx + (bl - tl) * fz;
+    return br + (bl - br) * (1 - fx) + (tr - br) * (1 - fz);
   }
   /** Slope in degrees at a point. */
   slopeAt(x, z, e = 12) {
@@ -122,4 +123,20 @@ export class HeightField {
   }
   xOf(j) { return -this.width / 2 + j * this.dx; }
   zOf(i) { return -this.depth / 2 + i * this.dz; }
+}
+
+/** Bilinear resample of an N x N grid to G x G (used for the low-poly game terrain). */
+export function resample(heights, N, G) {
+  const out = new Float32Array(G * G);
+  const k = (N - 1) / (G - 1);
+  for (let i = 0; i < G; i++) {
+    const y = i * k, y0 = Math.min(N - 2, Math.floor(y)), fy = y - y0;
+    for (let j = 0; j < G; j++) {
+      const x = j * k, x0 = Math.min(N - 2, Math.floor(x)), fx = x - x0;
+      const a = heights[y0 * N + x0], b = heights[y0 * N + x0 + 1];
+      const c = heights[(y0 + 1) * N + x0], d = heights[(y0 + 1) * N + x0 + 1];
+      out[i * G + j] = a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy;
+    }
+  }
+  return out;
 }

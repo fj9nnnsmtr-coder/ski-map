@@ -2,12 +2,13 @@ import './style.css';
 import * as THREE from 'three';
 import { RESORTS } from './resorts.js';
 import { makeProjection } from './geo.js';
-import { loadHeights, fallbackHeights, HeightField } from './terrain.js';
+import { loadHeights, fallbackHeights, HeightField, resample } from './terrain.js';
 import { buildTerrain, SUN } from './terrainMesh.js';
-import { FeatureLayer, pisteStats, liftStats } from './features.js';
+import { FeatureLayer, liftStats } from './features.js';
+import { smoothPath, profile } from './pistes.js';
 import { Viewport } from './viewport.js';
 import { Store, newId } from './store.js';
-import { Panel } from './panel.js';
+import { Panel, breakdownHTML } from './panel.js';
 
 const $ = (s) => document.querySelector(s);
 const resort = RESORTS.courchevel;
@@ -35,7 +36,8 @@ async function getTerrain() {
 async function main() {
   const vp = new Viewport($('#viewport'));
   const data = await getTerrain();
-  const hf = new HeightField(data.heights, data.N, proj);
+  const G = resort.gameGrid;
+  const hf = new HeightField(resample(data.heights, data.N, G), G, proj);
   const base = Math.floor(hf.min / 100) * 100;
   if (data.source !== 'real') $('#banner').hidden = false;
 
@@ -54,17 +56,16 @@ async function main() {
   const layer = new FeatureLayer(world, hf, proj, base);
   const panel = new Panel($('#panel'), store, { layer, hf });
 
-  const ui = { tool: 'select', labels: true, contours: true, draft: [], cursor: null, drag: null };
+  const ui = { tool: 'select', labels: true, contours: false, draft: [], cursor: null, drag: null, mouse: { x: 0, y: 0 } };
   const toLL = ([x, z]) => proj.toLonLat(x, z);
 
   // ---- relief, view mode, overlays ----
   function setExag(v) {
     world.scale.y = v;
-    terrain.uniforms.uExag.value = v;
   }
   function applyModeLook() {
     const is2d = vp.mode === '2d';
-    terrain.uniforms.uContour.value = ui.contours ? (is2d ? 1 : 0.45) : 0;
+    terrain.uniforms.uContour.value = ui.contours ? (is2d ? 1 : 0.5) : 0;
     terrain.uniforms.uFogNear.value = is2d ? 1e9 : 9000;
     terrain.uniforms.uFogFar.value = is2d ? 2e9 : 32000;
     terrain.uniforms.uForestTint.value = is2d ? 0.85 : 0;
@@ -124,19 +125,32 @@ async function main() {
   // ---- drawing ----
   function showDraft() {
     const pts = ui.cursor ? [...ui.draft, ui.cursor] : ui.draft;
+    updateChip(pts);
     if (!ui.draft.length) return layer.setDraft(null);
-    if (ui.tool === 'piste') layer.setDraft({ id: 'draft', type: 'piste', difficulty: 'blue', width: 40, points: pts.map(toLL) });
+    if (ui.tool === 'piste') layer.setDraft({ id: 'draft', type: 'piste', difficulty: 'blue', width: 40, colorByGrade: true, points: pts.map(toLL) });
     if (ui.tool === 'lift') layer.setDraft({ id: 'draft', type: 'lift', liftType: 'chair', points: pts.map(toLL) });
   }
   function cancelDraft() {
     ui.draft = [];
     layer.setDraft(null);
+    updateChip([]);
+  }
+  // Live steepness read-out next to the cursor while drawing a piste.
+  function updateChip(pts) {
+    const chip = $('#drawChip');
+    if (ui.tool !== 'piste' || pts.length < 2 || !ui.draft.length) return (chip.hidden = true);
+    chip.innerHTML = breakdownHTML(profile(smoothPath(pts), hf), true);
+    chip.hidden = false;
+    const r = $('#viewport').getBoundingClientRect();
+    const x = Math.min(ui.mouse.x - r.left + 18, r.width - chip.offsetWidth - 8);
+    const y = Math.min(ui.mouse.y - r.top + 18, r.height - chip.offsetHeight - 8);
+    chip.style.transform = `translate(${x}px, ${y}px)`;
   }
   function finishPiste() {
     const pts = ui.draft.filter((p, k, a) => k === 0 || Math.hypot(p[0] - a[k - 1][0], p[1] - a[k - 1][1]) > 3);
     cancelDraft();
     if (pts.length < 2) return;
-    const s = pisteStats(pts, hf);
+    const s = profile(smoothPath(pts), hf);
     const f = { id: newId(), type: 'piste', name: store.nextName('Piste'), difficulty: s.suggested, width: 40, points: pts.map(toLL) };
     store.commit((fs) => fs.push(f));
     store.select(f.id);
@@ -180,6 +194,7 @@ async function main() {
   window.addEventListener('pointermove', (e) => {
     if (ui.drag) return dragTo(e);
     if (e.target !== canvas) return;
+    ui.mouse = { x: e.clientX, y: e.clientY };
     hoverQueued = e;
   });
   vp.onFrame.push(() => {
@@ -190,8 +205,7 @@ async function main() {
     ui.cursor = p;
     if (ui.draft.length) showDraft();
     if (p) {
-      const [lon, lat] = toLL(p);
-      $('#cursor').textContent = `${Math.round(hf.heightAt(p[0], p[1])).toLocaleString('en-GB')} m · slope ${Math.round(hf.slopeAt(p[0], p[1]))}° · ${lat.toFixed(4)}° N, ${lon.toFixed(4)}° E`;
+      $('#cursor').textContent = `Altitude ${Math.round(hf.heightAt(p[0], p[1])).toLocaleString('en-GB')} m · slope ${Math.round(Math.tan((hf.slopeAt(p[0], p[1]) * Math.PI) / 180) * 100)}%`;
     } else $('#cursor').textContent = '';
   });
 
