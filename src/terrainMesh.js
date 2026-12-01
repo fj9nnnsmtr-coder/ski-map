@@ -55,9 +55,7 @@ void main() {
 
   float diff = dot(nW, uSun);
   vec3 shade = mix(vec3(0.50, 0.58, 0.88), vec3(1.0, 0.995, 0.985), smoothstep(-0.15, 0.8, diff));
-  // tiny per-facet brightness jitter so the low-poly facets read clearly
-  float facet = hash(vec2(floor(diff * 500.0), floor(slope * 20.0)));
-  vec3 c = base * shade * (0.965 + 0.05 * facet);
+  vec3 c = base * shade;
 
   float h = vLocal.y + uBase;
   c = mix(c, vec3(0.36, 0.43, 0.6), uContour * (isoline(h / 50.0, 1.0) * 0.15 + isoline(h / 250.0, 1.5) * 0.4));
@@ -169,7 +167,7 @@ function buildForest(hf, resort, base) {
         const h = hf.heightAt(x, z);
         const f = forestAt(resort, x, z, h, hf.slopeAt(x, z, 20));
         if (f < 0.25 || hash2(i, j, 5 + t * 7) > f * 0.8) continue;
-        spots.push({ x, z, y: h - base - 0.8, s: 0.75 + hash2(i, j, 8 + t) * 0.55, r: hash2(i, j, 9 + t) * 6.28, t: hash2(i, j, 10 + t) });
+        spots.push({ x, z, y: h - base - 0.8, s: 0.55 + hash2(i, j, 8 + t) * 0.4, r: hash2(i, j, 9 + t) * 6.28, t: hash2(i, j, 10 + t) });
       }
     }
   }

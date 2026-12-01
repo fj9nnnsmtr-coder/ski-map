@@ -9,6 +9,9 @@ import { smoothPath, profile } from './pistes.js';
 import { Viewport } from './viewport.js';
 import { Store, newId } from './store.js';
 import { Panel, breakdownHTML } from './panel.js';
+import { Game } from './game.js';
+import { LIFT_TYPES } from './lifts.js';
+import { BUILDINGS } from './buildings.js';
 
 const $ = (s) => document.querySelector(s);
 const resort = RESORTS.courchevel;
@@ -18,6 +21,7 @@ const HINTS = {
   select: 'Click a piste or lift to edit it. 3D: drag to orbit, right-drag to pan, scroll to zoom. 2D: drag to pan, scroll to zoom.',
   piste: 'Click points from the top of the run downwards. Enter or double-click to finish · Backspace removes the last point · Esc cancels.',
   lift: 'Click the bottom station, then the top station.',
+  build: 'Click to place. Press R to rotate the selected building.',
 };
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -54,9 +58,10 @@ async function main() {
 
   const store = new Store(`ski-map:${resort.id}`);
   const layer = new FeatureLayer(world, hf, proj, base);
-  const panel = new Panel($('#panel'), store, { layer, hf });
+  const game = new Game(world, layer);
+  const panel = new Panel($('#panel'), store, { layer, hf, game });
 
-  const ui = { tool: 'select', labels: true, contours: false, draft: [], cursor: null, drag: null, mouse: { x: 0, y: 0 } };
+  const ui = { kind: null, rot: 0, tool: 'select', labels: true, contours: false, draft: [], cursor: null, drag: null, mouse: { x: 0, y: 0 } };
   const toLL = ([x, z]) => proj.toLonLat(x, z);
 
   // ---- relief, view mode, overlays ----
@@ -128,7 +133,17 @@ async function main() {
     updateChip(pts);
     if (!ui.draft.length) return layer.setDraft(null);
     if (ui.tool === 'piste') layer.setDraft({ id: 'draft', type: 'piste', difficulty: 'blue', width: 40, colorByGrade: true, points: pts.map(toLL) });
-    if (ui.tool === 'lift') layer.setDraft({ id: 'draft', type: 'lift', liftType: 'chair', points: pts.map(toLL) });
+    if (ui.tool === 'lift') layer.setDraft({ id: 'draft', type: 'lift', liftType: ui.kind, points: pts.map(toLL) });
+  }
+  function showGhost() {
+    if (ui.tool !== 'build' || !ui.cursor) return layer.setDraft(null);
+    layer.setDraft({ id: 'draft', type: 'building', kind: ui.kind, name: BUILDINGS[ui.kind].label, rot: ui.rot, points: [toLL(ui.cursor)] });
+  }
+  function placeBuilding(p) {
+    const info = BUILDINGS[ui.kind];
+    const f = { id: newId(), type: 'building', kind: ui.kind, name: store.nextName(info.label), rot: ui.rot, points: [toLL(p)] };
+    store.commit((fs) => fs.push(f));
+    store.select(f.id);
   }
   function cancelDraft() {
     ui.draft = [];
@@ -158,16 +173,18 @@ async function main() {
   function finishLift() {
     let pts = ui.draft.slice(0, 2);
     cancelDraft();
-    if (liftStats(pts, hf, 'chair').rise < 0) pts = pts.reverse(); // lifts go up
-    const f = { id: newId(), type: 'lift', name: store.nextName('Lift'), liftType: 'chair', points: pts.map(toLL) };
+    if (liftStats(pts, hf, ui.kind).rise < 0) pts = pts.reverse(); // lifts go up
+    const names = { button: 'Button', chair: 'Chairlift', gondola: 'Gondola' };
+    const f = { id: newId(), type: 'lift', name: store.nextName(names[ui.kind]), liftType: ui.kind, points: pts.map(toLL) };
     store.commit((fs) => fs.push(f));
     store.select(f.id);
   }
 
-  function setTool(t) {
+  function setTool(t, kind) {
     cancelDraft();
     ui.tool = t;
-    document.querySelectorAll('.tools button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+    ui.kind = kind || null;
+    document.querySelectorAll('.tools button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t && (b.dataset.kind || null) === ui.kind));
     $('#viewport').dataset.tool = t;
     $('#hint').textContent = HINTS[t];
   }
@@ -182,6 +199,7 @@ async function main() {
     if (ui.tool === 'select') return store.select(pickFeature(e.clientX, e.clientY));
     const p = pickTerrain(e.clientX, e.clientY);
     if (!p) return;
+    if (ui.tool === 'build') return placeBuilding(p);
     ui.draft.push(p);
     if (ui.tool === 'lift' && ui.draft.length === 2) return finishLift();
     showDraft();
@@ -204,6 +222,7 @@ async function main() {
     const p = pickTerrain(e.clientX, e.clientY);
     ui.cursor = p;
     if (ui.draft.length) showDraft();
+    if (ui.tool === 'build') showGhost();
     if (p) {
       $('#cursor').textContent = `Altitude ${Math.round(hf.heightAt(p[0], p[1])).toLocaleString('en-GB')} m · slope ${Math.round(Math.tan((hf.slopeAt(p[0], p[1]) * Math.PI) / 180) * 100)}%`;
     } else $('#cursor').textContent = '';
@@ -258,14 +277,20 @@ async function main() {
       if (store.selected) { const id = store.selected; store.commit((fs) => fs.splice(fs.findIndex((x) => x.id === id), 1)); }
       return;
     }
-    const map = { v: 'select', p: 'piste', l: 'lift' };
-    if (map[k.toLowerCase()]) return setTool(map[k.toLowerCase()]);
+    if (k.toLowerCase() === 'r') {
+      if (ui.tool === 'build') { ui.rot = (ui.rot + 45) % 360; return showGhost(); }
+      const f = store.get(store.selected);
+      if (f?.type === 'building') store.commit((fs) => (fs.find((x) => x.id === f.id).rot = ((f.rot || 0) + 45) % 360));
+      return;
+    }
+    const map = { v: ['select'], p: ['piste'], l: ['lift', 'chair'] };
+    if (map[k.toLowerCase()]) return setTool(...map[k.toLowerCase()]);
     if (k === '2') return setMode('2d');
     if (k === '3') return setMode('3d');
   });
 
   // ---- top bar ----
-  document.querySelectorAll('.tools button[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+  document.querySelectorAll('.tools button[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool, b.dataset.kind)));
   document.querySelectorAll('#viewSeg button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.view)));
   $('#exag').addEventListener('input', (e) => setExag(Number(e.target.value)));
   $('#contours').addEventListener('change', (e) => { ui.contours = e.target.checked; applyModeLook(); });
@@ -304,6 +329,7 @@ async function main() {
   }
   function refresh() {
     layer.sync(store.features, store.selected, ui.labels);
+    game.sync(store.features);
     panel.render();
     if (!ui.drag) refreshTrees();
     $('#undo').disabled = !store.past.length;
@@ -314,15 +340,20 @@ async function main() {
   setTool('select');
 
   $('#loading').hidden = true;
+  let last = performance.now();
   const loop = () => {
-    layer.time.value = performance.now() / 1000;
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    layer.time.value = now / 1000;
+    game.update(dt);
     vp.render();
     requestAnimationFrame(loop);
   };
   loop();
 
   // Handy for debugging from the console.
-  window.skiMap = { store, vp, hf, layer, setMode, setTool, terrain, world };
+  window.skiMap = { store, vp, hf, layer, game, setMode, setTool, terrain, world };
 }
 
 main().catch((err) => {
